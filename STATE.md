@@ -13,7 +13,8 @@ business owner administers everything under `/admin/*`.
 
 Next.js 16 (App Router) + React 19, PostgreSQL 14+ with per-tenant row-level security,
 `iron-session` for admin auth, Node 22.22+ (CI runs 24). Demo:
-**torim.holzman-ai.com/b/demo** — resets nightly, no messaging transport configured.
+**torim.holzman.ai/b/demo** — resets nightly, no messaging transport configured; Google
+sign-in is public (consent screen in production), so anyone can try `/admin` on a business of their own.
 
 **Status per README: early development, pre-1.0. "Don't run it for a real business yet."**
 
