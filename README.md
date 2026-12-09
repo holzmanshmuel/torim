@@ -11,7 +11,7 @@ layout — from the ground up. MIT licensed.
 
 ## Try it
 
-**[torim.holzman-ai.com/b/demo](https://torim.holzman-ai.com/b/demo)** — a live
+**[torim.holzman.ai/b/demo](https://torim.holzman.ai/b/demo)** — a live
 instance with a fictional salon in it. Book something; it is the real application,
 not a video.
 
@@ -20,9 +20,13 @@ night**, so whatever you book will be gone. And it has **no messaging transport
 configured**, which is the default for a fresh clone — so nothing you enter is sent
 anywhere, to you or to anyone else.
 
-The owner-facing side is not reachable from the demo, because signing in would mean
-handing us a Google account. To see it, run it locally: the quickstart below seeds
-the same fictional business.
+The owner side is open too. Sign in with Google at
+[torim.holzman.ai/login](https://torim.holzman.ai/login) and set up a business of your
+own: services, working hours, the day view, customers. Each business sees only its own
+data. The demo stores only your Google account id, name and email address, and the
+nightly reset deletes every account and business along with the bookings. To try the
+owner side without a Google account, run it locally: the quickstart below seeds the
+same fictional business.
 
 ## Status
 
