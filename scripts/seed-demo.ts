@@ -7,7 +7,9 @@
  *
  * Idempotent: keyed off the business slug. Re-running upserts the business row, then
  * wipes and re-inserts everything that belongs to it, so the demo data (and the "coming
- * week" of bookings) stays fresh no matter when this runs.
+ * week" of bookings) stays fresh no matter when this runs. It also takes the row back from
+ * anyone else: settings reset and every membership removed except SEED_OWNER_EMAIL's
+ * (src/lib/seed-demo-business.ts says why).
  *
  * ⚠ Destructive by design, guarded on purpose. The predecessor project's seed and reset
  * scripts read the same DATABASE_URL as production with no guard at all — this one
@@ -29,6 +31,7 @@ loadEnv({ path: '.env.local', quiet: true });
 loadEnv({ quiet: true });
 
 import { closePool, query, systemQuery, systemQueryOne } from '../src/lib/db';
+import { takeOverDemoMemberships, upsertDemoBusiness } from '../src/lib/seed-demo-business';
 import { isDisposableDatabaseName } from '../src/lib/seed-safety';
 import { runWithTenant } from '../src/lib/tenant';
 
@@ -118,40 +121,15 @@ async function main(): Promise<void> {
   try {
     console.log(`Seeding demo business "${NAME}" (slug: ${SLUG})...\n`);
 
-    const business = await systemQueryOne<{ id: string }>(
-      // default_calling_code matters more than it looks: without it a visitor typing
-      // "050-123-4567" on the demo page is rejected, because a local number cannot be
-      // resolved to E.164 without knowing the country. The demo is the shop window.
-      //
-      // cancellation_window_min is 60 rather than the 24-hour default so the demo's
-      // cancel flow actually works. Worth knowing WHY: if a business lets customers book
-      // with less notice than its cancellation window, they can create a booking they
-      // immediately cannot cancel online. Sensible for a real salon, terrible on a demo
-      // where the first free slot is often today.
-      //
-      // confirm_new_customers is deliberately false here. It is a real feature — the
-      // owner screening first-time customers — but on a demo it would greet every
-      // visitor's booking with "the business will confirm", which reads as broken
-      // rather than as a feature. Flip it to see that flow.
-      `INSERT INTO torim.businesses
-         (slug, name, name_he, timezone, default_locale, currency, default_calling_code,
-          confirm_new_customers, cancellation_window_min, owner_whatsapp_phone)
-       VALUES ($1, $2, $3, $4, 'en', $5, $6, false, 60, $7)
-       ON CONFLICT (slug) DO UPDATE SET
-         name = EXCLUDED.name,
-         name_he = EXCLUDED.name_he,
-         timezone = EXCLUDED.timezone,
-         currency = EXCLUDED.currency,
-         default_calling_code = EXCLUDED.default_calling_code,
-         confirm_new_customers = EXCLUDED.confirm_new_customers,
-         cancellation_window_min = EXCLUDED.cancellation_window_min,
-         owner_whatsapp_phone = EXCLUDED.owner_whatsapp_phone,
-         updated_at = now()
-       RETURNING id`,
-      [SLUG, NAME, NAME_HE, TIMEZONE, CURRENCY, CALLING_CODE, OWNER_WHATSAPP],
-    );
-    if (!business) throw new Error('Business upsert returned no row.');
-    const businessId = business.id;
+    const businessId = await upsertDemoBusiness({
+      slug: SLUG,
+      name: NAME,
+      nameHe: NAME_HE,
+      timezone: TIMEZONE,
+      currency: CURRENCY,
+      callingCode: CALLING_CODE,
+      ownerWhatsapp: OWNER_WHATSAPP,
+    });
 
     // Optional: make the demo business reachable from /admin.
     //
@@ -164,12 +142,21 @@ async function main(): Promise<void> {
     // subject would never match a real sign-in — the membership would look correct in
     // the database and do nothing. Sign in once first, then run the seed.
     const ownerEmail = process.env.SEED_OWNER_EMAIL?.trim().toLowerCase();
-    if (ownerEmail) {
-      const owner = await systemQueryOne<{ id: string }>(
-        'SELECT id FROM torim.users WHERE lower(email) = $1',
-        [ownerEmail],
-      );
+    const owner = ownerEmail
+      ? await systemQueryOne<{ id: string }>('SELECT id FROM torim.users WHERE lower(email) = $1', [
+          ownerEmail,
+        ])
+      : null;
 
+    // The seed owns the demo's member list: anyone else who holds a membership (for
+    // example a visitor who claimed the "demo" slug in the seconds between the nightly
+    // reset and this seed) loses it. See src/lib/seed-demo-business.ts.
+    const removed = await takeOverDemoMemberships(businessId, owner?.id ?? null);
+    if (removed > 0) {
+      console.log(`  members:       removed ${removed} membership(s) the seed did not create`);
+    }
+
+    if (ownerEmail) {
       if (owner) {
         await systemQuery(
           `INSERT INTO torim.memberships (user_id, business_id, role) VALUES ($1, $2, 'owner')
@@ -195,6 +182,7 @@ async function main(): Promise<void> {
       await query('DELETE FROM torim.services');
       await query('DELETE FROM torim.working_hours');
       await query('DELETE FROM torim.closures');
+      await query('DELETE FROM torim.date_overrides');
 
       // ---- services: different durations, prices and buffers ----------------------
       const serviceRows: [string, string, string, number, number, number, number, string, number][] = [

@@ -153,7 +153,9 @@ the obvious one — see [First run: getting into /admin](#first-run-getting-into
 ### The demo seed is destructive
 
 `npm run db:seed` deletes and re-inserts every service, working-hours row, closure,
-customer and booking belonging to the `demo` business. Its only guard is the *name* of
+date override, customer and booking belonging to the `demo` business. It also owns the
+demo's member list: each run removes every membership of the `demo` business except the
+account `SEED_OWNER_EMAIL` names, so pass it on every run if you use it. Its only guard is the *name* of
 the database in `DATABASE_URL`: it refuses to run unless that name ends in `_dev`,
 `_test`, or `_demo`, which is why the quickstart names the database `torim_dev` (and
 why a publicly hosted demo can safely use `torim_demo` instead of ever setting
