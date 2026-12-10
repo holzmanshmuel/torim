@@ -58,7 +58,9 @@ describe('the demo seed against a visitor who claimed the slug first', () => {
     await systemQuery(
       `UPDATE torim.businesses
           SET min_notice_min = 99999, max_advance_days = 1, default_locale = 'he',
-              ask_customer_email = true, max_future_bookings_per_customer = 1
+              ask_customer_email = true, max_future_bookings_per_customer = 1,
+              slot_granularity_min = 240, reminder_lead_min = 60, cancellation_window_min = 9999,
+              confirm_new_customers = true, owner_whatsapp_phone = NULL, name_he = NULL
         WHERE id = $1`,
       [claimedId],
     );
@@ -67,26 +69,34 @@ describe('the demo seed against a visitor who claimed the slug first', () => {
     const businessId = await upsertDemoBusiness(FIELDS);
     expect(businessId).toBe(claimedId);
 
-    const removed = await takeOverDemoMemberships(businessId, seedOwner.id);
+    const removed = await takeOverDemoMemberships(FIELDS.slug, seedOwner.id);
     expect(removed).toBe(1);
     expect(await getMembership(visitor.id, businessId)).toBeNull();
 
     const row = await systemQueryOne<Record<string, unknown>>(
-      `SELECT name, timezone, currency, default_locale, min_notice_min, max_advance_days,
-              ask_customer_email, max_future_bookings_per_customer, slot_granularity_min
+      `SELECT name, name_he, timezone, currency, default_locale, default_calling_code,
+              min_notice_min, max_advance_days, ask_customer_email,
+              max_future_bookings_per_customer, slot_granularity_min, reminder_lead_min,
+              cancellation_window_min, confirm_new_customers, owner_whatsapp_phone
          FROM torim.businesses WHERE id = $1`,
       [businessId],
     );
     expect(row).toEqual({
       name: FIELDS.name,
+      name_he: FIELDS.nameHe,
       timezone: FIELDS.timezone,
       currency: FIELDS.currency,
       default_locale: 'en',
+      default_calling_code: FIELDS.callingCode,
       min_notice_min: 120,
       max_advance_days: 60,
       ask_customer_email: false,
       max_future_bookings_per_customer: 5,
       slot_granularity_min: 15,
+      reminder_lead_min: null,
+      cancellation_window_min: 60,
+      confirm_new_customers: false,
+      owner_whatsapp_phone: FIELDS.ownerWhatsapp,
     });
 
     // The seed owner (SEED_OWNER_EMAIL) is the one membership that survives a re-run.
@@ -94,18 +104,28 @@ describe('the demo seed against a visitor who claimed the slug first', () => {
       `INSERT INTO torim.memberships (user_id, business_id, role) VALUES ($1, $2, 'owner')`,
       [seedOwner.id, businessId],
     );
-    expect(await takeOverDemoMemberships(businessId, seedOwner.id)).toBe(0);
+    expect(await takeOverDemoMemberships(FIELDS.slug, seedOwner.id)).toBe(0);
     expect(await getMembership(seedOwner.id, businessId)).not.toBeNull();
   });
 
   it('removes every membership when no seed owner is named', async () => {
     const businessId = await upsertDemoBusiness(FIELDS);
+    const member = await upsertUserByGoogleSub({
+      googleSub: 'seed-demo-member',
+      email: 'member@example.test',
+      name: 'Member',
+    });
+    await systemQuery(
+      `INSERT INTO torim.memberships (user_id, business_id, role) VALUES ($1, $2, 'staff')
+       ON CONFLICT (user_id, business_id) DO NOTHING`,
+      [member.id, businessId],
+    );
     const members = await systemQuery(`SELECT id FROM torim.memberships WHERE business_id = $1`, [
       businessId,
     ]);
     expect(members.length).toBeGreaterThan(0);
 
-    expect(await takeOverDemoMemberships(businessId, null)).toBe(members.length);
+    expect(await takeOverDemoMemberships(FIELDS.slug, null)).toBe(members.length);
     const left = await systemQuery(`SELECT id FROM torim.memberships WHERE business_id = $1`, [
       businessId,
     ]);
@@ -127,7 +147,58 @@ describe('the demo seed against a visitor who claimed the slug first', () => {
     });
     const businessId = await upsertDemoBusiness(FIELDS);
 
-    await takeOverDemoMemberships(businessId, null);
+    expect(businessId).not.toBe(otherBusiness);
+
+    await takeOverDemoMemberships(FIELDS.slug, null);
     expect(await getMembership(other.id, otherBusiness)).not.toBeNull();
+  });
+
+  it('removes nothing when no business holds the slug yet', async () => {
+    expect(await takeOverDemoMemberships('no-such-demo-slug-test', null)).toBe(0);
+  });
+});
+
+/**
+ * The takeover resets the business row column by column, so a column added by a later
+ * migration would quietly keep whatever a visitor set. This fails until the new column
+ * is either reset in upsertDemoBusiness or listed here as not a setting.
+ */
+describe('every business column is covered by the takeover', () => {
+  const NOT_SETTINGS = ['id', 'slug', 'created_at', 'updated_at'];
+  const RESET_BY_UPSERT = [
+    'name',
+    'name_he',
+    'timezone',
+    'default_locale',
+    'currency',
+    'default_calling_code',
+    'confirm_new_customers',
+    'cancellation_window_min',
+    'owner_whatsapp_phone',
+    'slot_granularity_min',
+    'min_notice_min',
+    'max_advance_days',
+    'reminder_lead_min',
+    'ask_customer_email',
+    'max_future_bookings_per_customer',
+  ];
+
+  it('matches the catalog', async () => {
+    const rows = await systemQuery<{ column_name: string }>(
+      `SELECT column_name FROM information_schema.columns
+        WHERE table_schema = 'torim' AND table_name = 'businesses'`,
+    );
+    expect(rows.map((r) => r.column_name).sort()).toEqual(
+      [...NOT_SETTINGS, ...RESET_BY_UPSERT].sort(),
+    );
+  });
+
+  it('names each reset column in the upsert', async () => {
+    const source = await import('node:fs/promises').then((fs) =>
+      fs.readFile(new URL('./seed-demo-business.ts', import.meta.url), 'utf8'),
+    );
+    for (const column of RESET_BY_UPSERT) {
+      expect(source, column).toMatch(new RegExp(`\\b${column} = (EXCLUDED\\.${column}|DEFAULT)\\b`));
+    }
   });
 });

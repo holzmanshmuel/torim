@@ -83,23 +83,29 @@ export async function upsertDemoBusiness(fields: DemoBusinessFields): Promise<st
 }
 
 /**
- * Remove every membership of the demo business except `keepUserId`'s (or all of them
- * when it is null). Returns how many were removed.
+ * Remove every membership of the business that holds `slug`, except `keepUserId`'s (or
+ * all of them when it is null). Returns how many were removed; 0 when no business holds
+ * the slug yet.
+ *
+ * Keyed on the slug, not an id, so the seed can call it BEFORE it resets the row as well
+ * as after: an owner's settings save checks the membership once, at the start of the
+ * request, and then writes every setting (the slug included). Taking the memberships away
+ * first means no newly started save can land on top of the reset.
  *
  * Access is read live from torim.memberships on every request (`authorize` in
  * src/lib/auth.ts), so a removed member loses the admin side at once, whatever their
  * session cookie still says.
  */
 export async function takeOverDemoMemberships(
-  businessId: string,
+  slug: string,
   keepUserId: string | null,
 ): Promise<number> {
   const removed = await systemQuery<{ id: string }>(
     `DELETE FROM torim.memberships
-      WHERE business_id = $1
+      WHERE business_id IN (SELECT id FROM torim.businesses WHERE slug = $1)
         AND ($2::uuid IS NULL OR user_id <> $2::uuid)
       RETURNING id`,
-    [businessId, keepUserId],
+    [slug, keepUserId],
   );
   return removed.length;
 }

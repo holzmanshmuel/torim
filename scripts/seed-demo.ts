@@ -47,6 +47,16 @@ const OWNER_WHATSAPP = '+16465550109'; // reserved fictional-use number (NANPA 5
 // Business weekday convention used throughout the schema: 0=Sunday … 6=Saturday.
 const SATURDAY = 6;
 
+const DEMO_FIELDS = {
+  slug: SLUG,
+  name: NAME,
+  nameHe: NAME_HE,
+  timezone: TIMEZONE,
+  currency: CURRENCY,
+  callingCode: CALLING_CODE,
+  ownerWhatsapp: OWNER_WHATSAPP,
+};
+
 type Service = {
   id: string;
   name: string;
@@ -121,16 +131,6 @@ async function main(): Promise<void> {
   try {
     console.log(`Seeding demo business "${NAME}" (slug: ${SLUG})...\n`);
 
-    const businessId = await upsertDemoBusiness({
-      slug: SLUG,
-      name: NAME,
-      nameHe: NAME_HE,
-      timezone: TIMEZONE,
-      currency: CURRENCY,
-      callingCode: CALLING_CODE,
-      ownerWhatsapp: OWNER_WHATSAPP,
-    });
-
     // Optional: make the demo business reachable from /admin.
     //
     // Without this the seed creates a business nobody owns — /b/demo works, but signing
@@ -147,11 +147,15 @@ async function main(): Promise<void> {
           ownerEmail,
         ])
       : null;
+    const keepUserId = owner?.id ?? null;
 
     // The seed owns the demo's member list: anyone else who holds a membership (for
     // example a visitor who claimed the "demo" slug in the seconds between the nightly
-    // reset and this seed) loses it. See src/lib/seed-demo-business.ts.
-    const removed = await takeOverDemoMemberships(businessId, owner?.id ?? null);
+    // reset and this seed) loses it, BEFORE the row is reset and again right after, in
+    // case the slug was claimed in between. See src/lib/seed-demo-business.ts.
+    let removed = await takeOverDemoMemberships(SLUG, keepUserId);
+    const businessId = await upsertDemoBusiness(DEMO_FIELDS);
+    removed += await takeOverDemoMemberships(SLUG, keepUserId);
     if (removed > 0) {
       console.log(`  members:       removed ${removed} membership(s) the seed did not create`);
     }
@@ -316,6 +320,18 @@ async function main(): Promise<void> {
         bookings: bookingCount,
       };
     });
+
+    // Last word on the row. A settings save that was already past its membership check
+    // when the takeover ran could still have written over the reset; setting it again
+    // here closes that. If the slug moved away in the meantime, the upsert lands on a new
+    // row rather than the one just filled with data, so stop loudly instead of leaving
+    // /b/demo empty.
+    const finalId = await upsertDemoBusiness(DEMO_FIELDS);
+    if (finalId !== businessId) {
+      throw new Error(
+        `The "${SLUG}" business changed while the seed ran (was ${businessId}, now ${finalId}). Run the seed again.`,
+      );
+    }
 
     console.log('Done. Created:');
     console.log(`  business:      ${NAME} (slug: ${SLUG})`);
